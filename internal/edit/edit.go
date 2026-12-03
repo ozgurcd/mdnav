@@ -145,7 +145,7 @@ func applyOne(ctx context.Context, ids *idpat.Matcher, path string, raw []byte, 
 		for to > from && isBlank(doc.Line(to)) {
 			to--
 		}
-		lines = op.Lines
+		lines = trimTrailingBlanks(doc, to, op.Lines)
 	case OpInsertBefore, OpInsertAfter:
 		switch {
 		case len(op.Lines) == 0:
@@ -163,6 +163,7 @@ func applyOne(ctx context.Context, ids *idpat.Matcher, path string, raw []byte, 
 				to--
 			}
 			from = to + 1
+			lines = trimTrailingBlanks(doc, to, lines)
 		}
 	case OpDelete:
 		// A block between two blank lines takes one of them along, so the
@@ -332,6 +333,19 @@ func validate(before, after *markdown.Doc, t nav.Target, op Op, from, n int) err
 }
 
 func isBlank(s string) bool { return strings.TrimSpace(s) == "" }
+
+// trimTrailingBlanks drops blank lines at the end of new text that goes after
+// line `after` when a blank line already follows it: that kept separator
+// would otherwise add to them, and repeated edits would pile up blank lines.
+func trimTrailingBlanks(doc *markdown.Doc, after int, lines []string) []string {
+	if after >= doc.NumLines() || !isBlank(doc.Line(after+1)) {
+		return lines
+	}
+	for len(lines) > 1 && isBlank(lines[len(lines)-1]) {
+		lines = lines[:len(lines)-1]
+	}
+	return lines
+}
 
 // findHash returns "path:start-end" of the one block or section whose hash is
 // want, or "" when none or several have it.

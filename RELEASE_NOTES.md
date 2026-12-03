@@ -30,6 +30,12 @@ Fixed (error messages):
   for `get`, a missing path reminds that the query comes first.
 - An ambiguous edit target starts with "nothing written".
 
+Fixed:
+
+- `replace` and `insert --after` no longer pile up blank lines: when a blank
+  line already follows the block, blank lines at the end of the new text are
+  dropped, so repeating the same replace leaves the file unchanged.
+
 ## v0.1.4 — 2026-11-27
 
 - `mdnav hook --print-install` names `/opt/homebrew/bin/mdnav` for a Homebrew

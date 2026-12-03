@@ -237,6 +237,36 @@ func TestInsertAndAddRow(t *testing.T) {
 	}
 }
 
+func TestTrailingBlanksDoNotPileUp(t *testing.T) {
+	const start = "# T\n\n## A\n\na\n\n## B\n\nb\n"
+	p, m := setup(t, start)
+	for i := range 3 {
+		doc := markdown.Parse(p, []byte(content(t, p)))
+		h := nav.BlockHash(doc, 3, doc.Headings[1].End)
+		if _, err := apply(t, p, m, Op{Op: OpReplace, Target: p + ":3", Expect: h,
+			Lines: []string{"## A", "", "a", "", ""}}); err != nil {
+			t.Fatalf("replace %d: %v", i, err)
+		}
+	}
+	if got := content(t, p); got != start {
+		t.Fatalf("after three replaces:\n%q\nwant\n%q", got, start)
+	}
+	if _, err := apply(t, p, m, Op{Op: OpInsertAfter, Target: p + ":5", Lines: []string{"", "x", ""}}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := content(t, p), "# T\n\n## A\n\na\n\nx\n\n## B\n\nb\n"; got != want {
+		t.Fatalf("insert after:\n%q\nwant\n%q", got, want)
+	}
+	// Before a heading with no blank line after the block, trailing blanks stay.
+	p, m = setup(t, "# T\n\na\n## B\n")
+	if _, err := apply(t, p, m, Op{Op: OpInsertAfter, Target: p + ":3", Lines: []string{"x", ""}}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := content(t, p), "# T\n\na\nx\n\n## B\n"; got != want {
+		t.Fatalf("insert after, no blank follows:\n%q\nwant\n%q", got, want)
+	}
+}
+
 func TestStaleNamesWhereTheBlockMoved(t *testing.T) {
 	p, m := setup(t, "# A\n\nx\n\n## B\n\ny\n")
 	want := nav.BlockHash(markdown.Parse(p, []byte("# A\n\nx\n\n## B\n\ny\n")), 7, 7) // "y" at line 7
