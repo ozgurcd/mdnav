@@ -2,6 +2,7 @@ package nav
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -105,6 +106,72 @@ func TestGetHeadingText(t *testing.T) {
 	}
 }
 
+func navOf(t *testing.T, files map[string]string) *Navigator {
+	t.Helper()
+	dir := t.TempDir()
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	docs, err := source.Load(t.Context(), []string{dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := idpat.New(idpat.Builtin())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return New(docs, m)
+}
+
+func TestGetWithin(t *testing.T) {
+	n := navOf(t, map[string]string{"a.md": "# Top\n\ntext a\n\n## One\n\ntext b\n\n## Two\n\ntext c\n"})
+	p := n.docs[0].Path
+	r := get(t, n, "text", Options{Within: []string{p + ":5"}}) // the "One" section
+	if len(r.Blocks) != 1 || r.Blocks[0].Start != 7 {
+		t.Fatalf("within %s:5: %+v", p, r.Blocks)
+	}
+	r = get(t, n, "text", Options{Within: []string{p + ":5", p + ":11"}})
+	if len(r.Blocks) != 2 || r.Blocks[0].Start != 7 || r.Blocks[1].Start != 11 {
+		t.Fatalf("within two scopes: %+v", r.Blocks)
+	}
+	if _, err := n.Get(t.Context(), "text", Options{Within: []string{p + ":99"}}); err == nil {
+		t.Fatal("scope outside the file should fail")
+	}
+	if _, err := n.Get(t.Context(), "text", Options{Within: []string{"other.md:1"}}); err == nil {
+		t.Fatal("scope in an unloaded file should fail")
+	}
+}
+
+func TestGetHeadingExactAndPath(t *testing.T) {
+	n := navOf(t, map[string]string{"a.md": "# Top\n\n## query\n\nq\n\n## workspace query\n\nw\n\n## Other\n\n### query\n\nx\n"})
+	starts := func(q string) []int {
+		var s []int
+		for _, b := range get(t, n, q, Options{}).Blocks {
+			s = append(s, b.Start)
+		}
+		return s
+	}
+	for _, c := range []struct {
+		q    string
+		want []int
+	}{
+		{"query", []int{3, 13}},      // exact headings only, not "workspace query"
+		{"QUERY", []int{3, 13}},      // case does not matter
+		{"space q", []int{7}},        // no exact heading: partial match
+		{"Top > query", []int{3}},    // heading path
+		{"§ Top > query", []int{3}},  // as mdnav prints it
+		{"Other > query", []int{13}}, // tail of the path
+		{"Top > Other > query", []int{13}},
+		{"Top > workspace", nil}, // path parts match whole headings
+	} {
+		if got := starts(c.q); !slices.Equal(got, c.want) {
+			t.Errorf("get %q: starts %v, want %v", c.q, got, c.want)
+		}
+	}
+}
+
 func TestGetFreeText(t *testing.T) {
 	n := newNav(t)
 	r := get(t, n, "porting work", Options{})
@@ -149,16 +216,24 @@ func TestGetLimitAndRegex(t *testing.T) {
 
 func TestGetCapsLongBlocks(t *testing.T) {
 	n := newNav(t)
-	// The whole-file section is never printed; its outline is.
+	// Without an asked-for cap the whole-file section shows its outline.
 	r := get(t, n, "01. Register", Options{})
 	b := r.Blocks[0]
-	if len(b.Lines) != 0 || len(b.Outline) == 0 || !strings.Contains(b.Note, "whole file") {
+	if len(b.Lines) != 0 || len(b.Outline) == 0 || !strings.Contains(b.Note, "whole file") ||
+		!strings.Contains(b.Note, "--max-lines") {
 		t.Fatalf("whole file: %+v", b)
 	}
-	// A section over the cap shows its outline and says so.
+	// With a cap that fits, the whole-file section is printed.
+	r = get(t, n, "01. Register", Options{MaxLines: 1000})
+	b = r.Blocks[0]
+	if len(b.Lines) != b.End-b.Start+1 || len(b.Outline) != 0 || b.Note != "" {
+		t.Fatalf("whole file within cap: %+v", b)
+	}
+	// A section over an asked-for cap shows its first lines, then its outline.
 	r = get(t, n, "5.4", Options{MaxLines: 5})
 	b = r.Blocks[0]
-	if len(b.Lines) != 0 || !strings.Contains(b.Note, "over the 5-line cap") {
+	if len(b.Lines) != 5 || b.Lines[0].N != 11 || len(b.Outline) == 0 ||
+		!strings.Contains(b.Note, "over the 5-line cap; showing 11-15, then its outline") {
 		t.Fatalf("section cap: %+v", b)
 	}
 	// A block over the cap is cut around the match and says so.

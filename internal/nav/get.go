@@ -66,7 +66,7 @@ func (n *Navigator) Get(ctx context.Context, q string, o Options) (GetResult, er
 	}
 	res.Blocks = make([]Block, 0, len(targets))
 	for _, t := range targets {
-		res.Blocks = append(res.Blocks, n.render(t, o.maxLines()))
+		res.Blocks = append(res.Blocks, n.render(t, o.MaxLines))
 	}
 	return res, nil
 }
@@ -112,6 +112,9 @@ func (n *Navigator) find(ctx context.Context, q string, o Options) (targets []ta
 			match = MatchText
 		}
 	}
+	if err == nil && len(o.Within) > 0 {
+		targets, err = n.within(targets, o.Within)
+	}
 	if err != nil {
 		return nil, MatchNone, nil, err
 	}
@@ -119,6 +122,36 @@ func (n *Navigator) find(ctx context.Context, q string, o Options) (targets []ta
 		match = MatchNone
 	}
 	return targets, match, seeAlso, nil
+}
+
+// within keeps the targets that lie inside the block or section at one of
+// the "path:line" scopes.
+func (n *Navigator) within(targets []target, scopes []string) ([]target, error) {
+	type span struct {
+		doc      *markdown.Doc
+		from, to int
+	}
+	var spans []span
+	for _, s := range scopes {
+		t, ok, err := n.lineTarget(s)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, fmt.Errorf("scope %s: no such Markdown file", s)
+		}
+		spans = append(spans, span{t.doc, t.block.Start, t.block.End})
+	}
+	var out []target
+	for _, t := range targets {
+		for _, s := range spans {
+			if t.doc == s.doc && t.block.Start >= s.from && t.block.End <= s.to {
+				out = append(out, t)
+				break
+			}
+		}
+	}
+	return out, nil
 }
 
 func textMatcher(q string, isRegex bool) (func(string) bool, error) {
@@ -222,20 +255,57 @@ func (n *Navigator) bySection(ctx context.Context, num string) ([]target, error)
 	return out, nil
 }
 
+// byHeading matches heading text. A heading equal to q (ignoring case) wins
+// over headings that only contain it, so "query" does not also pick
+// "workspace query". A heading path as mdnav prints it ("§ A > B", or its
+// tail "A > B") matches the headings whose trail ends with those headings.
 func (n *Navigator) byHeading(ctx context.Context, q string) ([]target, error) {
-	lq := strings.ToLower(q)
-	var out []target
+	lq := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(q), "§")))
+	var path []string
+	if strings.Contains(lq, " > ") {
+		for p := range strings.SplitSeq(lq, " > ") {
+			path = append(path, strings.TrimSpace(p))
+		}
+	}
+	var exact, partial []target
 	for _, d := range n.docs {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		for i, h := range d.Headings {
-			if strings.Contains(strings.ToLower(h.Text), lq) {
-				out = append(out, sectionTarget(d, i))
+			text := strings.ToLower(h.Text)
+			switch {
+			case path != nil:
+				if trailEndsWith(d, i, path) {
+					exact = append(exact, sectionTarget(d, i))
+				}
+			case text == lq:
+				exact = append(exact, sectionTarget(d, i))
+			case strings.Contains(text, lq):
+				partial = append(partial, sectionTarget(d, i))
 			}
 		}
 	}
-	return out, nil
+	if len(exact) > 0 {
+		return exact, nil
+	}
+	return partial, nil
+}
+
+// trailEndsWith reports whether heading h's trail ends with path, compared
+// heading by heading, ignoring case.
+func trailEndsWith(d *markdown.Doc, h int, path []string) bool {
+	trail := d.HeadingPath(h)
+	if len(trail) < len(path) {
+		return false
+	}
+	trail = trail[len(trail)-len(path):]
+	for k, i := range trail {
+		if strings.ToLower(strings.TrimSpace(d.Headings[i].Text)) != path[k] {
+			return false
+		}
+	}
+	return true
 }
 
 func sectionTarget(d *markdown.Doc, h int) target {
@@ -281,11 +351,15 @@ func (n *Navigator) byText(ctx context.Context, match func(string) bool, skipCod
 }
 
 // render turns a target into printable lines, applying the line cap.
+// maxLines > 0 is a cap the caller asked for; 0 means DefaultMaxLines.
 func (n *Navigator) render(t target, maxLines int) Block {
 	d, b := t.doc, t.block
 	out := Block{Path: d.Path, Start: b.Start, End: b.End, Hash: BlockHash(d, b.Start, b.End)}
 	if t.section >= 0 {
 		return renderSection(d, t.section, maxLines)
+	}
+	if maxLines <= 0 {
+		maxLines = DefaultMaxLines
 	}
 	trail := headingTrail(d, b.Start)
 	switch b.Kind {
@@ -319,15 +393,30 @@ func (n *Navigator) render(t target, maxLines int) Block {
 	return out
 }
 
+// renderSection prints a section within the cap. Without an asked-for cap
+// (maxLines 0) a section that spans the whole file, or one over the default
+// cap, shows only its outline. With an asked-for cap, a section within it is
+// printed even when it spans the whole file, and a longer one shows its first
+// maxLines lines and then its outline.
 func renderSection(d *markdown.Doc, h, maxLines int) Block {
 	hd := d.Headings[h]
 	out := Block{Path: d.Path, Start: hd.Line, End: hd.End, Kind: "section", Where: where(trailOf(d, h), ""),
 		Hash: BlockHash(d, hd.Line, hd.End)}
+	asked := maxLines > 0
+	if !asked {
+		maxLines = DefaultMaxLines
+	}
 	size := hd.End - hd.Line + 1
 	first, last := nonBlankRange(d)
+	wholeFile := hd.Line <= first && hd.End >= last && d.NumLines() > 1
 	switch {
-	case hd.Line <= first && hd.End >= last && d.NumLines() > 1:
-		out.Note = fmt.Sprintf("section spans the whole file (%d lines); showing its outline instead", size)
+	case size > maxLines && asked:
+		out.Note = fmt.Sprintf("section is %d lines (%d-%d), over the %d-line cap; showing %d-%d, then its outline",
+			size, hd.Line, hd.End, maxLines, hd.Line, hd.Line+maxLines-1)
+		out.Lines = lines(d, hd.Line, hd.Line+maxLines-1)
+	case wholeFile && !asked:
+		out.Note = fmt.Sprintf("section spans the whole file (%d lines); showing its outline instead (--max-lines %d prints it)",
+			size, size)
 	case size > maxLines:
 		out.Note = fmt.Sprintf("section is %d lines (%d-%d), over the %d-line cap; showing its outline instead",
 			size, hd.Line, hd.End, maxLines)

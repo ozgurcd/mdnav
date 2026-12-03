@@ -34,6 +34,24 @@ type EditFile struct {
 
 var pathLineRe = regexp.MustCompile(`^(.+):[0-9]+$`)
 
+// splitScopes turns each "path:line" argument naming an existing file (and
+// not itself a file) into that file plus a search scope.
+func splitScopes(args []string) (paths, scopes []string) {
+	for _, a := range args {
+		if m := pathLineRe.FindStringSubmatch(a); m != nil {
+			if _, err := os.Stat(a); err != nil {
+				if info, err := os.Stat(m[1]); err == nil && info.Mode().IsRegular() {
+					paths = append(paths, m[1])
+					scopes = append(scopes, a)
+					continue
+				}
+			}
+		}
+		paths = append(paths, a)
+	}
+	return paths, scopes
+}
+
 func runEdit(ctx context.Context, req Request, ids *idpat.Matcher, w io.Writer) error {
 	if req.Command == CmdApply {
 		return runApply(ctx, req, ids, w)

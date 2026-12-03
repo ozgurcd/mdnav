@@ -142,7 +142,7 @@ func parse(args []string) (app.Request, time.Duration, error) {
 	case app.CmdGet:
 		wantArg = true
 		fs.IntVar(&o.Limit, "limit", nav.DefaultGetLimit, "")
-		fs.IntVar(&o.MaxLines, "max-lines", nav.DefaultMaxLines, "")
+		fs.IntVar(&o.MaxLines, "max-lines", 0, "") // 0: default cap, not asked for
 		fs.BoolVar(&o.Regex, "regex", false, "")
 		fs.BoolVar(&req.FilesOnly, "files-only", false, "")
 	case app.CmdOutline:

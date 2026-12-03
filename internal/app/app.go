@@ -84,6 +84,9 @@ func Run(ctx context.Context, req Request, w io.Writer) error {
 		return runEdit(ctx, req, ids, w)
 	}
 	paths := req.Paths
+	if req.Command == CmdGet {
+		paths, req.Options.Within = splitScopes(paths)
+	}
 	if m := pathLineRe.FindStringSubmatch(req.Arg); req.Command == CmdGet && m != nil && len(paths) == 0 {
 		if info, err := os.Stat(m[1]); err == nil && info.Mode().IsRegular() {
 			paths = []string{m[1]} // get path:line reads just that file

@@ -32,6 +32,7 @@ type Options struct {
 	Full       bool // refs, status: print whole lines, not snippets
 	Depth      int  // outline: deepest heading level to show (0 = all)
 	Pattern    string
+	Within     []string // get, edits: "path:line" scopes; only matches inside the block or section at one of them count
 }
 
 func (o Options) maxLines() int {
