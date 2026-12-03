@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/ozgurcd/mdnav/internal/fileio"
@@ -117,6 +118,11 @@ func applyOne(ctx context.Context, ids *idpat.Matcher, path string, raw []byte, 
 	}
 	c := Change{Op: op.Op, Target: op.Target, Where: t.Where, OldStart: t.Start, OldEnd: t.End, OldHash: t.Hash}
 	if want := strings.TrimPrefix(strings.TrimSpace(op.Expect), "#"); want != "" && want != t.Hash {
+		if at := findHash(doc, want); at != "" {
+			return c, nil, fmt.Errorf("%w: %s:%d-%d is #%s, not #%s; #%s is now at %s (an earlier edit moved it); "+
+				"target that, or use mdnav apply for several edits to one file",
+				ErrStale, path, t.Start, t.End, t.Hash, want, want, at)
+		}
 		return c, nil, fmt.Errorf("%w: %s:%d-%d is #%s, not #%s; read it again with mdnav get",
 			ErrStale, path, t.Start, t.End, t.Hash, want)
 	}
@@ -326,3 +332,30 @@ func validate(before, after *markdown.Doc, t nav.Target, op Op, from, n int) err
 }
 
 func isBlank(s string) bool { return strings.TrimSpace(s) == "" }
+
+// findHash returns "path:start-end" of the one block or section whose hash is
+// want, or "" when none or several have it.
+func findHash(doc *markdown.Doc, want string) string {
+	var found []string
+	add := func(from, to int) {
+		if nav.BlockHash(doc, from, to) == want {
+			s := fmt.Sprintf("%s:%d-%d", doc.Path, from, to)
+			if from == to {
+				s = fmt.Sprintf("%s:%d", doc.Path, from)
+			}
+			if !slices.Contains(found, s) {
+				found = append(found, s)
+			}
+		}
+	}
+	for _, h := range doc.Headings {
+		add(h.Line, h.End)
+	}
+	for _, b := range doc.Blocks {
+		add(b.Start, b.End)
+	}
+	if len(found) != 1 {
+		return ""
+	}
+	return found[0]
+}

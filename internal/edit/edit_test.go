@@ -237,6 +237,23 @@ func TestInsertAndAddRow(t *testing.T) {
 	}
 }
 
+func TestStaleNamesWhereTheBlockMoved(t *testing.T) {
+	p, m := setup(t, "# A\n\nx\n\n## B\n\ny\n")
+	want := nav.BlockHash(markdown.Parse(p, []byte("# A\n\nx\n\n## B\n\ny\n")), 7, 7) // "y" at line 7
+	if _, err := apply(t, p, m, Op{Op: OpInsertAfter, Target: p + ":3", Lines: []string{"new"}}); err != nil {
+		t.Fatal(err)
+	}
+	// "y" moved to line 8; line 6 is now the "## B" heading.
+	_, err := apply(t, p, m, Op{Op: OpSub, Target: p + ":6", Old: str("B"), New: "C", Expect: want})
+	if !errors.Is(err, ErrStale) || !strings.Contains(err.Error(), "is now at "+p+":8 ") {
+		t.Fatalf("stale with a moved block: %v", err)
+	}
+	_, err = apply(t, p, m, Op{Op: OpSub, Target: p + ":6", Old: str("B"), New: "C", Expect: "000000000000"})
+	if !errors.Is(err, ErrStale) || strings.Contains(err.Error(), "now at") {
+		t.Fatalf("stale with an unknown hash: %v", err)
+	}
+}
+
 func TestDryRunAndAllOrNothing(t *testing.T) {
 	p, m := setup(t, fixture)
 	res, err := Apply(t.Context(), m, p, []Op{{Op: OpSub, Target: "K3", Old: str("lane"), New: "host"}}, true)

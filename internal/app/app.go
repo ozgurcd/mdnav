@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/ozgurcd/mdnav/internal/config"
 	"github.com/ozgurcd/mdnav/internal/edit"
@@ -104,7 +106,7 @@ func Run(ctx context.Context, req Request, w io.Writer) error {
 	}
 	docs, err := source.Load(ctx, paths)
 	if err != nil {
-		return err
+		return pathHint(err, req.Command)
 	}
 	n := nav.New(docs, ids)
 
@@ -149,6 +151,22 @@ func Run(ctx context.Context, req Request, w io.Writer) error {
 		return output(w, req.JSON, r, render.IDs)
 	}
 	return fmt.Errorf("unknown command %q", req.Command)
+}
+
+// pathHint explains a path argument that does not exist when it is most
+// likely a misplaced flag or query.
+func pathHint(err error, cmd string) error {
+	var pe *fs.PathError
+	if !errors.As(err, &pe) || !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	switch {
+	case strings.HasPrefix(pe.Path, "-"):
+		return fmt.Errorf(`%w (after "--" every argument is text, flags too; put flags before "--")`, err)
+	case cmd == CmdGet:
+		return fmt.Errorf("%w (the query is the first argument: mdnav get <query> [paths...])", err)
+	}
+	return err
 }
 
 func loadConfig(path string) (config.Config, error) {

@@ -38,7 +38,7 @@ type AmbiguousError struct {
 
 func (e *AmbiguousError) Error() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%q matches more than one block; give a more exact target or path:line:", e.Query)
+	fmt.Fprintf(&b, "nothing written: %q matches more than one block; give a more exact target or path:line:", e.Query)
 	for _, c := range e.Candidates {
 		b.WriteString("\n  " + c)
 	}
