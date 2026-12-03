@@ -33,6 +33,7 @@ Usage:
   mdnav status <id> [paths...] [--full] [--limit N] [--json]
   mdnav ids [paths...] [--pattern NAME] [--limit N] [--json]
   mdnav version [--json]          (also: mdnav --version)
+  mdnav whatsnew [--since vX.Y.Z] [--json]   release notes shipped with this binary
   mdnav hook [--agent A] [...]     agent PreToolUse hook (mdnav hook --help)
 
 Edit (one block, addressed like get or as path:line; writes unless --dry-run):
@@ -54,7 +55,12 @@ An argument that starts with "-" but is not shaped like a flag ("->", "-1",
 
 get resolves the query in order: exact id (defining table row or heading),
 § number ("§5.4" or "5.4"), heading text, then free text. --regex skips the
-first three steps.
+first three steps. A heading equal to the query wins over headings that only
+contain it; a heading path as printed ("§ A > B", or "A > B") names that
+section. A path:line among the paths searches only inside that block or
+section. Without --max-lines, a section spanning its file or over 200 lines
+shows its outline; --max-lines N prints a section of up to N lines (a whole
+small file too) and the first N lines of a longer one, then its outline.
 
 Common flags:
   --config FILE   identifier patterns (default: .mdnav.json in . or a parent)
@@ -78,6 +84,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 			Stdin: os.Stdin, Stdout: stdout, Stderr: stderr,
 			Getenv: os.Getenv, Now: time.Now, Run: run,
 		})
+	}
+	if len(args) > 0 && args[0] == "whatsnew" {
+		return whatsnew(args[1:], releaseNotes, version, stdout, stderr)
 	}
 	req, timeout, err := parse(args)
 	if errors.Is(err, flag.ErrHelp) {

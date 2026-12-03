@@ -38,6 +38,7 @@ mdnav refs <id> [paths...] [--include-def] [--full] [--limit N] [--json]
 mdnav status <id> [paths...] [--full] [--limit N] [--json]
 mdnav ids [paths...] [--pattern NAME] [--limit N] [--json]
 mdnav version [--json]
+mdnav whatsnew [--since vX.Y.Z] [--json]
 mdnav sub | set | replace | insert | delete | add-row | apply   (see Editing)
 ```
 
@@ -61,15 +62,23 @@ Resolution order; the first step that finds anything wins:
    blocks that mention it.
 2. **§ number** (`§5.4` or `5.4`): the section whose heading starts with that
    number, up to the next heading of the same or higher level.
-3. **Heading text** (case-insensitive substring): that section.
+3. **Heading text**: a heading equal to the query (ignoring case) wins over
+   headings that only contain it (case-insensitive substring). A heading path
+   as mdnav prints it (`§ A > B`, or its tail `A > B`) names that section.
 4. **Free text** (case-insensitive substring, or `--regex`, which skips steps
    1-3): the smallest enclosing block of each match: table row (with header
    row), list item (with nested lines), paragraph, blockquote or fenced code.
    File order, cut at `--limit` (default 10) with `... N more matches`.
 
-A whole file is never printed. A section longer than `--max-lines` (default
-200), or one that spans its whole file, is replaced by its outline and line
-range, with a note. A longer block is cut around the match, with a note.
+Without `--max-lines`, a section that spans its whole file, or one longer than
+200 lines, is replaced by its outline and line range, with a note. With
+`--max-lines N`, a section of up to N lines is printed even when it spans the
+whole file (so `--max-lines` prints a small file in one call), and a longer
+one shows its first N lines, then its outline. A longer block is cut around
+the match, with a note.
+
+A `path:line` among the paths searches only that file, inside the block or
+section at that line: `mdnav get ambiguous docs/ref.md:337`.
 
 ### outline
 
@@ -98,6 +107,13 @@ the same line, or `active (no supersession text found)`.
 
 Every identifier found, with defining locations, mention count and file
 count, sorted by pattern and then naturally (D2 before D10).
+
+### whatsnew
+
+The release notes shipped with the binary (`RELEASE_NOTES.md`): the running
+release's section, or, for a build between releases, the unreleased changes
+and the latest release. `--since vX.Y.Z` prints every newer section; `--json`
+gives `mdnav.whatsnew.v1`.
 
 ## Editing
 

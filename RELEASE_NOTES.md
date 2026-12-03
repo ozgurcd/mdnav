@@ -2,6 +2,34 @@
 
 Release changes are recorded under their exact version, newest first.
 
+## Unreleased
+
+New:
+
+- `mdnav whatsnew [--since vX.Y.Z] [--json]` prints the release notes shipped
+  with the binary: the running release, or, for a build between releases, the
+  unreleased changes and the latest release.
+- `get` accepts `path:line` among its paths: only matches inside the block or
+  section at that line count (`mdnav get ambiguous docs/ref.md:337`).
+- `get` accepts a heading path as mdnav prints it (`§ A > B`, or its tail
+  `A > B`).
+
+Changed:
+
+- `get --max-lines N` prints a section of up to N lines even when it spans the
+  whole file, so a small file prints in one call. A longer section shows its
+  first N lines, then its outline. Without `--max-lines`, output is unchanged.
+- A heading equal to the query wins over headings that only contain it:
+  `query` no longer also matches `workspace query`.
+
+Fixed (error messages):
+
+- A stale `--expect` whose block only moved names the block's new lines and
+  suggests `mdnav apply` for several edits to one file.
+- A missing path that starts with `-` explains that after `--` flags are text;
+  for `get`, a missing path reminds that the query comes first.
+- An ambiguous edit target starts with "nothing written".
+
 ## v0.1.4 — 2026-11-27
 
 - `mdnav hook --print-install` names `/opt/homebrew/bin/mdnav` for a Homebrew
