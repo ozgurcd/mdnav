@@ -92,3 +92,68 @@ func Extract(data []byte, version string) ([]byte, error) {
 	}
 	return []byte(strings.Join(lines[start:end], "\n") + "\n"), nil
 }
+
+// Section is one "## " section of the release notes.
+type Section struct {
+	Version string `json:"version"`        // vX.Y.Z, or "Unreleased"
+	Date    string `json:"date,omitempty"` // YYYY-MM-DD; empty for Unreleased
+	Notes   string `json:"notes"`          // the section, heading included, ending in a newline
+}
+
+// Unreleased is the Version of the "## Unreleased" section.
+const Unreleased = "Unreleased"
+
+// Sections returns the sections of the release notes in file order (newest
+// first). Headings that are neither a release nor Unreleased are skipped
+// together with their text.
+func Sections(data []byte) []Section {
+	lines := strings.Split(string(bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))), "\n")
+	var out []Section
+	start := -1
+	var cur Section
+	flush := func(end int) {
+		if start < 0 {
+			return
+		}
+		for end > start+1 && strings.TrimSpace(lines[end-1]) == "" {
+			end--
+		}
+		cur.Notes = strings.Join(lines[start:end], "\n") + "\n"
+		out = append(out, cur)
+		start = -1
+	}
+	for i, line := range lines {
+		if !strings.HasPrefix(line, "## ") {
+			continue
+		}
+		flush(i)
+		switch m := headingPattern.FindStringSubmatch(line); {
+		case line == unreleasedHeading:
+			start, cur = i, Section{Version: Unreleased}
+		case m != nil:
+			start, cur = i, Section{Version: m[1], Date: m[2]}
+		}
+	}
+	flush(len(lines))
+	return out
+}
+
+// Newer reports whether version a is newer than b; both are vMAJOR.MINOR.PATCH.
+func Newer(a, b string) bool {
+	pa, pb := parts(a), parts(b)
+	for i := range pa {
+		if pa[i] != pb[i] {
+			return pa[i] > pb[i]
+		}
+	}
+	return false
+}
+
+// ValidVersion reports whether v is vMAJOR.MINOR.PATCH.
+func ValidVersion(v string) bool { return versionPattern.MatchString(v) }
+
+func parts(v string) [3]int {
+	var p [3]int
+	_, _ = fmt.Sscanf(v, "v%d.%d.%d", &p[0], &p[1], &p[2]) // callers pass valid versions
+	return p
+}

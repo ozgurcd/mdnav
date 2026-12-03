@@ -106,6 +106,28 @@ func TestRunExitCodes(t *testing.T) {
 	if code := run([]string{"get"}, &out, &errb); code != 2 {
 		t.Fatalf("usage error should exit 2, got %d", code)
 	}
+	// A missing path that is a misplaced flag or query says so.
+	for _, c := range []struct {
+		args []string
+		hint string
+	}{
+		{[]string{"get", "--", "x", "../../internal/nav/testdata", "--limit"}, `put flags before "--"`},
+		{[]string{"get", "../../internal/nav/testdata", "lines"}, "the query is the first argument"},
+	} {
+		errb.Reset()
+		if code := run(c.args, &out, &errb); code != 2 || !strings.Contains(errb.String(), c.hint) {
+			t.Errorf("%v: exit %d, stderr %q, want hint %q", c.args, code, errb.String(), c.hint)
+		}
+	}
+	// path:line as a search path limits the search to that block or section.
+	out.Reset()
+	if code := run([]string{"get", "wakes", "../../internal/nav/testdata/05-engine.md:11"}, &out, &errb); code != 0 ||
+		!strings.Contains(out.String(), "05-engine.md:13 ") {
+		t.Fatalf("scoped get: %d %q %s", code, out.String(), errb.String())
+	}
+	if code := run([]string{"get", "wakes", "../../internal/nav/testdata/05-engine.md:15"}, &out, &errb); code != 1 {
+		t.Fatalf("scoped get outside the match should exit 1, got %d", code)
+	}
 }
 
 func TestParseEditCommands(t *testing.T) {

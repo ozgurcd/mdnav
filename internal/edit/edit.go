@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/ozgurcd/mdnav/internal/fileio"
@@ -117,6 +118,11 @@ func applyOne(ctx context.Context, ids *idpat.Matcher, path string, raw []byte, 
 	}
 	c := Change{Op: op.Op, Target: op.Target, Where: t.Where, OldStart: t.Start, OldEnd: t.End, OldHash: t.Hash}
 	if want := strings.TrimPrefix(strings.TrimSpace(op.Expect), "#"); want != "" && want != t.Hash {
+		if at := findHash(doc, want); at != "" {
+			return c, nil, fmt.Errorf("%w: %s:%d-%d is #%s, not #%s; #%s is now at %s (an earlier edit moved it); "+
+				"target that, or use mdnav apply for several edits to one file",
+				ErrStale, path, t.Start, t.End, t.Hash, want, want, at)
+		}
 		return c, nil, fmt.Errorf("%w: %s:%d-%d is #%s, not #%s; read it again with mdnav get",
 			ErrStale, path, t.Start, t.End, t.Hash, want)
 	}
@@ -139,7 +145,7 @@ func applyOne(ctx context.Context, ids *idpat.Matcher, path string, raw []byte, 
 		for to > from && isBlank(doc.Line(to)) {
 			to--
 		}
-		lines = op.Lines
+		lines = trimTrailingBlanks(doc, to, op.Lines)
 	case OpInsertBefore, OpInsertAfter:
 		switch {
 		case len(op.Lines) == 0:
@@ -157,6 +163,7 @@ func applyOne(ctx context.Context, ids *idpat.Matcher, path string, raw []byte, 
 				to--
 			}
 			from = to + 1
+			lines = trimTrailingBlanks(doc, to, lines)
 		}
 	case OpDelete:
 		// A block between two blank lines takes one of them along, so the
@@ -326,3 +333,43 @@ func validate(before, after *markdown.Doc, t nav.Target, op Op, from, n int) err
 }
 
 func isBlank(s string) bool { return strings.TrimSpace(s) == "" }
+
+// trimTrailingBlanks drops blank lines at the end of new text that goes after
+// line `after` when a blank line already follows it: that kept separator
+// would otherwise add to them, and repeated edits would pile up blank lines.
+func trimTrailingBlanks(doc *markdown.Doc, after int, lines []string) []string {
+	if after >= doc.NumLines() || !isBlank(doc.Line(after+1)) {
+		return lines
+	}
+	for len(lines) > 1 && isBlank(lines[len(lines)-1]) {
+		lines = lines[:len(lines)-1]
+	}
+	return lines
+}
+
+// findHash returns "path:start-end" of the one block or section whose hash is
+// want, or "" when none or several have it.
+func findHash(doc *markdown.Doc, want string) string {
+	var found []string
+	add := func(from, to int) {
+		if nav.BlockHash(doc, from, to) == want {
+			s := fmt.Sprintf("%s:%d-%d", doc.Path, from, to)
+			if from == to {
+				s = fmt.Sprintf("%s:%d", doc.Path, from)
+			}
+			if !slices.Contains(found, s) {
+				found = append(found, s)
+			}
+		}
+	}
+	for _, h := range doc.Headings {
+		add(h.Line, h.End)
+	}
+	for _, b := range doc.Blocks {
+		add(b.Start, b.End)
+	}
+	if len(found) != 1 {
+		return ""
+	}
+	return found[0]
+}
